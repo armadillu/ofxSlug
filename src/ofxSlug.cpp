@@ -1,5 +1,6 @@
 #include "ofxSlug.h"
 #include "ofxSlugFont.h"
+#include "ofxSlugEmoji.h"
 #include "pugixml.hpp"
 #include <algorithm>
 #include <cmath>
@@ -45,6 +46,29 @@ std::vector<std::string> codepoints(const std::string &s) {
 }
 
 } // namespace
+
+const std::string ofxSlug::allEmoji = [] {
+	std::string result;
+	for(const auto &range : ofxSlugEmojiData::ranges) {
+		for(uint32_t c = range.first; c <= range.last; ++c) {
+			if(c < 0x80) result += char(c);
+			else if(c < 0x800) {
+				result += char(0xc0 | (c >> 6));
+				result += char(0x80 | (c & 0x3f));
+			} else if(c < 0x10000) {
+				result += char(0xe0 | (c >> 12));
+				result += char(0x80 | ((c >> 6) & 0x3f));
+				result += char(0x80 | (c & 0x3f));
+			} else {
+				result += char(0xf0 | (c >> 18));
+				result += char(0x80 | ((c >> 12) & 0x3f));
+				result += char(0x80 | ((c >> 6) & 0x3f));
+				result += char(0x80 | (c & 0x3f));
+			}
+		}
+	}
+	return result;
+}();
 
 ofxSlug::Style ofxSlug::defaultValue() const {
 	auto it = styles.find(defaultStyle);

@@ -518,6 +518,31 @@ static Color resolveColor(FT_Color* palette, uint32_t colorIndex) {
 	};
 }
 
+// Keep each color layer close to its own origin; the returned offset positions
+// it back in the base glyph's em space. This preserves float precision for tiny
+// details while leaving the base glyph's advance unchanged.
+static Point localizeColorLayer(Atlas::ShapeInfo& data) {
+	if(data.curves.empty()) return {};
+	const auto& first = data.curves.front();
+	slug_t minX = first.x1, maxX = first.x1, minY = first.y1, maxY = first.y1;
+	for(const auto& curve : data.curves) {
+		for(const auto& point : {curve.p1(), curve.p2(), curve.p3()}) {
+			minX = std::min(minX, point.x); maxX = std::max(maxX, point.x);
+			minY = std::min(minY, point.y); maxY = std::max(maxY, point.y);
+		}
+	}
+	const Point offset{(minX + maxX) * 0.5_cv, (minY + maxY) * 0.5_cv};
+	for(auto& curve : data.curves) {
+		curve.x1 -= offset.x; curve.x2 -= offset.x; curve.x3 -= offset.x;
+		curve.y1 -= offset.y; curve.y2 -= offset.y; curve.y3 -= offset.y;
+	}
+	if(!data.autoMetrics) {
+		data.bearing.x -= offset.x;
+		data.bearing.y -= offset.y;
+	}
+	return offset;
+}
+
 // -------------------------------------------------------------------------
 // COLRv0
 // -------------------------------------------------------------------------
@@ -550,7 +575,7 @@ static Color resolveColor(FT_Color* palette, uint32_t colorIndex) {
 
 	while(hasLayer) {
 		if(!FT_Load_Glyph(face, layerGlyphIndex, FT_LOAD_NO_SCALE)) {
-			const uint32_t layerKey = (codepoint << 8) | layerIdx;
+			const Key layerKey(std::string("ofxSlug-color-") + std::to_string(codepoint) + "-" + std::to_string(layerIdx));
 			const auto color = resolveColor(palette, layerColorIndex);
 
 			Atlas::ShapeInfo data;
@@ -562,6 +587,7 @@ static Color resolveColor(FT_Color* palette, uint32_t colorIndex) {
 			data.advance = advance;
 
 			decomposeOutline(face->glyph->outline, data.curves, emScale);
+			const Point offset = localizeColorLayer(data);
 
 			if(config.strategy && !data.curves.empty()) {
 				auto [sx, sy] = config.strategy(data.curves);
@@ -570,7 +596,12 @@ static Color resolveColor(FT_Color* palette, uint32_t colorIndex) {
 			}
 
 			atlas.addShape(layerKey, data);
-			out.layers.push_back({layerKey, color});
+			Layer layer;
+			layer.key = layerKey;
+			layer.color = color;
+			layer.transform.x = offset.x;
+			layer.transform.y = offset.y;
+			out.layers.push_back(layer);
 		}
 
 		hasLayer = FT_Get_Color_Glyph_Layer(
@@ -754,7 +785,7 @@ static PaintResult traversePaint(
 
 			if(FT_Load_Glyph(face, gi, FT_LOAD_NO_SCALE)) break;
 
-			const uint32_t layerKey = (codepoint << 8) | layerIdx;
+			const Key layerKey(std::string("ofxSlug-color-") + std::to_string(codepoint) + "-" + std::to_string(layerIdx));
 
 			Atlas::ShapeInfo data;
 
@@ -777,6 +808,7 @@ static PaintResult traversePaint(
 			else decomposeOutline(face->glyph->outline, data.curves, emScale);
 
 			if(data.curves.empty()) break;
+			const Point offset = localizeColorLayer(data);
 
 			if(config.strategy) {
 				auto [sx, sy] = config.strategy(data.curves);
@@ -790,6 +822,8 @@ static PaintResult traversePaint(
 
 			layer.key = layerKey;
 			layer.color = result.color;
+			layer.transform.x = offset.x;
+			layer.transform.y = offset.y;
 			layer.gradientId = result.gradientId;
 
 			out.layers.push_back(layer);

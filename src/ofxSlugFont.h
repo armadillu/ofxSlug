@@ -2,6 +2,7 @@
 #include "ofMain.h"
 #include "slughorn/slughorn.hpp"
 #include <unordered_map>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@ class ofxSlugFont {
 
   private:
 	slughorn::Atlas atlas;
+	std::map<uint32_t, slughorn::CompositeShape> colorGlyphs;
 	std::unordered_map<uint32_t, ofRectangle> inkBounds;
 	float size = 0;
 	GLuint program = 0, curve = 0, band = 0, vao = 0, vbo = 0;

@@ -12,6 +12,9 @@
 class ofxSlug {
 
   public:
+	// Unicode 17.0 Emoji-property code points, encoded as UTF-8.
+	static const std::string allEmoji;
+
 	struct Style {
 		std::string fontID;
 		float fontSize = 12.f;

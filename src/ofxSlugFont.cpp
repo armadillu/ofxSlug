@@ -133,6 +133,7 @@ void ofxSlugFont::clear() {
 		glDeleteProgram(program);
 	atlas = slughorn::Atlas{};
 	inkBounds.clear();
+	colorGlyphs.clear();
 	size = 0;
 	program = curve = band = vao = vbo = 0;
 	loaded = false;
@@ -145,7 +146,7 @@ bool ofxSlugFont::isLoaded() const {
 bool ofxSlugFont::hasGlyph(const std::string &text) const {
 	if(!loaded) return false;
 	auto chars = decode(text);
-	return chars.size() == 1 && atlas.hasKey(chars.front());
+	return chars.size() == 1 && (atlas.hasKey(chars.front()) || colorGlyphs.count(chars.front()));
 }
 
 bool ofxSlugFont::load(const std::string &path, float size, const std::string &glyphs) {
@@ -166,7 +167,17 @@ bool ofxSlugFont::load(const std::string &path, float size, const std::string &g
 	size_t loadedGlyphs = 0;
 	try {
 		loadedGlyphs = slughorn::freetype::loadFontGlyphs(resolvedPath, chars, atlas);
-		if(!loadedGlyphs) {
+		slughorn::freetype::loadEmojiFont(resolvedPath, chars, atlas, colorGlyphs);
+		for(auto it = colorGlyphs.begin(); it != colorGlyphs.end();) {
+			bool unsupported = bool(it->second.mask);
+			for(const auto &layer : it->second.layers)
+				unsupported |= layer.gradientId != 0 || layer.patternId != 0 || layer.blendMode != slughorn::BlendMode::SrcOver || layer.drawMode != slughorn::DrawMode::Visible;
+			if(unsupported) {
+				ofLogWarning("ofxSlug") << "Color glyph requires unsupported paint, masking, or blending: U+" << std::hex << it->first << std::dec;
+				it = colorGlyphs.erase(it);
+			} else ++it;
+		}
+		if(!loadedGlyphs && colorGlyphs.empty()) {
 			ofLogError("ofxSlug") << "Unable to load font or any requested glyphs: " << resolvedPath;
 			return false;
 		}
@@ -186,9 +197,23 @@ bool ofxSlugFont::load(const std::string &path, float size, const std::string &g
 	}
 
 	for(auto c : chars) {
-		auto shape = atlas.getShape(c);
-		if(shape && !shape->curves.empty())
-			inkBounds.emplace(c, outlineBounds(*shape));
+		auto color = colorGlyphs.find(c);
+		if(color != colorGlyphs.end()) {
+			bool first = true;
+			ofRectangle bounds;
+			for(const auto &layer : color->second.layers) {
+				auto shape = atlas.getShape(layer.key);
+				if(!shape || shape->curves.empty()) continue;
+				auto b = outlineBounds(*shape);
+				b.x += float(layer.transform.x);
+				b.y -= float(layer.transform.y);
+				if(first) { bounds = b; first = false; } else bounds.growToInclude(b);
+			}
+			if(!first) inkBounds.emplace(c, bounds);
+		} else {
+			auto shape = atlas.getShape(c);
+			if(shape && !shape->curves.empty()) inkBounds.emplace(c, outlineBounds(*shape));
+		}
 	}
 
 	const auto &curves = atlas.getCurveTextureData();
@@ -261,7 +286,8 @@ float ofxSlugFont::stringWidth(const std::string &text) const {
 			continue;
 		}
 		auto s = atlas.getShape(c);
-		x += (s ? float(s->advance) : 0.5f) * size;
+		auto color = colorGlyphs.find(c);
+		x += (color != colorGlyphs.end() ? float(color->second.advance) : (s ? float(s->advance) : 0.5f)) * size;
 	}
 	return std::max(width, x);
 }
@@ -279,7 +305,8 @@ ofRectangle ofxSlugFont::getStringBoundingBox(const std::string &text, float x, 
 		}
 
 		auto shape = atlas.getShape(c);
-		if(!shape) {
+		auto color = colorGlyphs.find(c);
+		if(!shape && color == colorGlyphs.end()) {
 			pen += size * 0.5f;
 			continue;
 		}
@@ -305,7 +332,7 @@ ofRectangle ofxSlugFont::getStringBoundingBox(const std::string &text, float x, 
 			}
 		}
 
-		pen += float(shape->advance) * size;
+		pen += (color != colorGlyphs.end() ? float(color->second.advance) : float(shape->advance)) * size;
 	}
 
 	return hasInk ? ofRectangle(left, top, right - left, bottom - top) : ofRectangle(x, y, 0, 0);
@@ -321,21 +348,22 @@ void ofxSlugFont::drawGlyphs(const std::vector<PositionedGlyph> &glyphs) const {
 		auto chars = decode(glyph.text);
 		if(chars.empty())
 			continue;
-		auto s = atlas.getShape(chars[0]);
+		auto colorGlyph = colorGlyphs.find(chars[0]);
+		auto emitShape = [&](const std::optional<slughorn::Atlas::Shape> &s, const ofFloatColor &drawColor, float offsetX, float offsetY) {
 		if(!s || s->width <= 0 || s->height <= 0)
-			continue;
+			return;
 		float l = float(s->bearing.x) - e, r = float(s->bearing.x + s->width) + e, b = float(s->bearing.y - s->height) - e,
 			  t = float(s->bearing.y) + e;
 		const float px[] = {l, r, r, l}, py[] = {b, b, t, t};
 		const int order[] = {0, 1, 2, 0, 2, 3};
 		for(int i : order) {
 			Vertex v = {};
-			v.pos[0] = glyph.x + px[i] * glyph.size;
-			v.pos[1] = glyph.baselineY - py[i] * glyph.size;
-			v.color[0] = glyph.color.r;
-			v.color[1] = glyph.color.g;
-			v.color[2] = glyph.color.b;
-			v.color[3] = glyph.color.a;
+			v.pos[0] = glyph.x + (px[i] + offsetX) * glyph.size;
+			v.pos[1] = glyph.baselineY - (py[i] + offsetY) * glyph.size;
+			v.color[0] = drawColor.r;
+			v.color[1] = drawColor.g;
+			v.color[2] = drawColor.b;
+			v.color[3] = drawColor.a;
 			v.em[0] = px[i];
 			v.em[1] = py[i];
 			v.band[0] = float(s->bandScaleX);
@@ -348,6 +376,11 @@ void ofxSlugFont::drawGlyphs(const std::vector<PositionedGlyph> &glyphs) const {
 			v.data[3] = float(s->bandMaxY);
 			vertices.push_back(v);
 		}
+		};
+		if(colorGlyph != colorGlyphs.end()) {
+			for(const auto &layer : colorGlyph->second.layers)
+				emitShape(atlas.getShape(layer.key), ofFloatColor(float(layer.color.r), float(layer.color.g), float(layer.color.b), float(layer.color.a) * glyph.color.a), float(layer.transform.x), float(layer.transform.y));
+		} else emitShape(atlas.getShape(chars[0]), glyph.color, 0, 0);
 	}
 
 	if(vertices.empty())
