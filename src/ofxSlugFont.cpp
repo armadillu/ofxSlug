@@ -8,46 +8,47 @@
 #include <vector>
 
 namespace {
-std::vector<uint32_t> decode(const std::string &s) {
-	std::vector<uint32_t> out;
-	for(size_t i = 0; i < s.size();) {
-		unsigned char c = s[i++];
-		uint32_t v = 0;
-		int n = 0;
-		if(c < 0x80)
-			v = c;
-		else if(c >= 0xc2 && c <= 0xdf) {
-			v = c & 31;
-			n = 1;
-		} else if(c >= 0xe0 && c <= 0xef) {
-			v = c & 15;
-			n = 2;
-		} else if(c >= 0xf0 && c <= 0xf4) {
-			v = c & 7;
-			n = 3;
-		} else {
-			out.push_back(0xfffd);
-			continue;
-		}
+uint32_t decodeNext(const std::string &text, size_t &offset) {
+	const unsigned char first = text[offset++];
+	if(first < 0x80)
+		return first;
 
-		size_t start = i;
-		bool ok = i + n <= s.size();
-		for(int j = 0; ok && j < n; ++j) {
-			unsigned char d = s[i++];
-			if((d & 0xc0) != 0x80)
-				ok = false;
-			else
-				v = (v << 6) | (d & 63);
-		}
-
-		if(!ok || (n == 2 && v < 0x800) || (n == 3 && v < 0x10000) || v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff)) {
-			i = start;
-			v = 0xfffd;
-		}
-
-		out.push_back(v);
+	uint32_t codepoint;
+	size_t remaining;
+	if(first >= 0xc2 && first <= 0xdf) {
+		codepoint = first & 31;
+		remaining = 1;
+	} else if(first >= 0xe0 && first <= 0xef) {
+		codepoint = first & 15;
+		remaining = 2;
+	} else if(first >= 0xf0 && first <= 0xf4) {
+		codepoint = first & 7;
+		remaining = 3;
+	} else {
+		return 0xfffd;
 	}
-	return out;
+
+	if(remaining > text.size() - offset)
+		return 0xfffd;
+	for(size_t i = 0; i < remaining; ++i) {
+		const unsigned char next = text[offset + i];
+		if((next & 0xc0) != 0x80)
+			return 0xfffd;
+		codepoint = (codepoint << 6) | (next & 63);
+	}
+
+	if((remaining == 2 && codepoint < 0x800) || (remaining == 3 && codepoint < 0x10000) ||
+	   codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff))
+		return 0xfffd;
+	offset += remaining;
+	return codepoint;
+}
+
+const slughorn::Atlas::Shape *findBuiltShape(const slughorn::Atlas &atlas, const slughorn::Key &key) {
+	// The built atlas owns the outline data for the lifetime of the loaded font.
+	const auto &shapes = atlas.getShapes();
+	const auto it = shapes.find(key);
+	return it != shapes.end() ? &it->second : nullptr;
 }
 
 // Bounds the actual quadratic curves, including interior extrema, in OF's y-down coordinates.
@@ -144,9 +145,10 @@ bool ofxSlugFont::isLoaded() const {
 }
 
 bool ofxSlugFont::hasGlyph(const std::string &text) const {
-	if(!loaded) return false;
-	auto chars = decode(text);
-	return chars.size() == 1 && (atlas.hasKey(chars.front()) || colorGlyphs.count(chars.front()));
+	if(!loaded || text.empty()) return false;
+	size_t offset = 0;
+	const auto codepoint = decodeNext(text, offset);
+	return offset == text.size() && (atlas.hasKey(codepoint) || colorGlyphs.count(codepoint));
 }
 
 bool ofxSlugFont::load(const std::string &path, float size, const std::string &glyphs) {
@@ -156,7 +158,9 @@ bool ofxSlugFont::load(const std::string &path, float size, const std::string &g
 		return false;
 	}
 
-	std::vector<uint32_t> chars = decode(glyphs);
+	std::vector<uint32_t> chars;
+	for(size_t offset = 0; offset < glyphs.size();)
+		chars.push_back(decodeNext(glyphs, offset));
 	if(chars.empty())
 		for(uint32_t c = 32; c <= 255; ++c)
 			chars.push_back(c);
@@ -279,13 +283,14 @@ float ofxSlugFont::stringWidth(const std::string &text) const {
 	if(!isLoaded())
 		return 0;
 	float x = 0, width = 0;
-	for(auto c : decode(text)) {
+	for(size_t offset = 0; offset < text.size();) {
+		const auto c = decodeNext(text, offset);
 		if(c == '\n') {
 			width = std::max(width, x);
 			x = 0;
 			continue;
 		}
-		auto s = atlas.getShape(c);
+		const auto *s = findBuiltShape(atlas, c);
 		auto color = colorGlyphs.find(c);
 		x += (color != colorGlyphs.end() ? float(color->second.advance) : (s ? float(s->advance) : 0.5f)) * size;
 	}
@@ -297,14 +302,15 @@ ofRectangle ofxSlugFont::getStringBoundingBox(const std::string &text, float x, 
 		return {x, y, 0, 0};
 	float pen = 0, line = 0, left = 0, top = 0, right = 0, bottom = 0;
 	bool hasInk = false;
-	for(auto c : decode(text)) {
+	for(size_t offset = 0; offset < text.size();) {
+		const auto c = decodeNext(text, offset);
 		if(c == '\n') {
 			pen = 0;
 			line += size * 1.2f;
 			continue;
 		}
 
-		auto shape = atlas.getShape(c);
+		const auto *shape = findBuiltShape(atlas, c);
 		auto color = colorGlyphs.find(c);
 		if(!shape && color == colorGlyphs.end()) {
 			pen += size * 0.5f;
@@ -345,42 +351,48 @@ void ofxSlugFont::drawGlyphs(const std::vector<PositionedGlyph> &glyphs) const {
 	vertices.reserve(glyphs.size() * 6);
 	const float e = 0.01f;
 	for(const auto &glyph : glyphs) {
-		auto chars = decode(glyph.text);
-		if(chars.empty())
+		if(glyph.text.empty())
 			continue;
-		auto colorGlyph = colorGlyphs.find(chars[0]);
-		auto emitShape = [&](const std::optional<slughorn::Atlas::Shape> &s, const ofFloatColor &drawColor, float offsetX, float offsetY) {
-		if(!s || s->width <= 0 || s->height <= 0)
-			return;
-		float l = float(s->bearing.x) - e, r = float(s->bearing.x + s->width) + e, b = float(s->bearing.y - s->height) - e,
-			  t = float(s->bearing.y) + e;
-		const float px[] = {l, r, r, l}, py[] = {b, b, t, t};
-		const int order[] = {0, 1, 2, 0, 2, 3};
-		for(int i : order) {
-			Vertex v = {};
-			v.pos[0] = glyph.x + (px[i] + offsetX) * glyph.size;
-			v.pos[1] = glyph.baselineY - (py[i] + offsetY) * glyph.size;
-			v.color[0] = drawColor.r;
-			v.color[1] = drawColor.g;
-			v.color[2] = drawColor.b;
-			v.color[3] = drawColor.a;
-			v.em[0] = px[i];
-			v.em[1] = py[i];
-			v.band[0] = float(s->bandScaleX);
-			v.band[1] = float(s->bandScaleY);
-			v.band[2] = float(s->bandOffsetX);
-			v.band[3] = float(s->bandOffsetY);
-			v.data[0] = float(s->bandTexX);
-			v.data[1] = float(s->bandTexY);
-			v.data[2] = float(s->bandMaxX);
-			v.data[3] = float(s->bandMaxY);
-			vertices.push_back(v);
-		}
+		size_t offset = 0;
+		const auto codepoint = decodeNext(glyph.text, offset);
+		auto colorGlyph = colorGlyphs.find(codepoint);
+		auto emitShape = [&](const slughorn::Atlas::Shape *s, const ofFloatColor &drawColor, float offsetX, float offsetY) {
+			if(!s || s->width <= 0 || s->height <= 0)
+				return;
+			float l = float(s->bearing.x) - e, r = float(s->bearing.x + s->width) + e, b = float(s->bearing.y - s->height) - e,
+				  t = float(s->bearing.y) + e;
+			const float px[] = {l, r, r, l}, py[] = {b, b, t, t};
+			const int order[] = {0, 1, 2, 0, 2, 3};
+			for(int i : order) {
+				Vertex v = {};
+				v.pos[0] = glyph.x + (px[i] + offsetX) * glyph.size;
+				v.pos[1] = glyph.baselineY - (py[i] + offsetY) * glyph.size;
+				v.color[0] = drawColor.r;
+				v.color[1] = drawColor.g;
+				v.color[2] = drawColor.b;
+				v.color[3] = drawColor.a;
+				v.em[0] = px[i];
+				v.em[1] = py[i];
+				v.band[0] = float(s->bandScaleX);
+				v.band[1] = float(s->bandScaleY);
+				v.band[2] = float(s->bandOffsetX);
+				v.band[3] = float(s->bandOffsetY);
+				v.data[0] = float(s->bandTexX);
+				v.data[1] = float(s->bandTexY);
+				v.data[2] = float(s->bandMaxX);
+				v.data[3] = float(s->bandMaxY);
+				vertices.push_back(v);
+			}
 		};
 		if(colorGlyph != colorGlyphs.end()) {
-			for(const auto &layer : colorGlyph->second.layers)
-				emitShape(atlas.getShape(layer.key), ofFloatColor(float(layer.color.r), float(layer.color.g), float(layer.color.b), float(layer.color.a) * glyph.color.a), float(layer.transform.x), float(layer.transform.y));
-		} else emitShape(atlas.getShape(chars[0]), glyph.color, 0, 0);
+			for(const auto &layer : colorGlyph->second.layers) {
+				const ofFloatColor color(float(layer.color.r), float(layer.color.g), float(layer.color.b),
+										 float(layer.color.a) * glyph.color.a);
+				emitShape(findBuiltShape(atlas, layer.key), color, float(layer.transform.x), float(layer.transform.y));
+			}
+		} else {
+			emitShape(findBuiltShape(atlas, codepoint), glyph.color, 0, 0);
+		}
 	}
 
 	if(vertices.empty())

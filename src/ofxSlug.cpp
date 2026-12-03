@@ -296,6 +296,39 @@ ofRectangle ofxSlug::render(const std::vector<Item> &items, float x, float y, fl
 	return renderLines(layout(items, width, tabWidth), x, y, width, align, debugDraw, baseline);
 }
 
+struct ofxSlug::GlyphBatch {
+	const ofxSlugFont *font = nullptr;
+	std::vector<ofxSlugFont::PositionedGlyph> glyphs;
+
+	void flush() {
+		if(font && !glyphs.empty())
+			font->drawGlyphs(glyphs);
+		glyphs.clear();
+	}
+};
+
+void ofxSlug::appendLine(GlyphBatch &batch, const std::vector<Item> &items, float x, float baselineY) const {
+	for(const auto &item : items) {
+		if(item.text != " " && item.text != "\t") {
+			if(const auto *font = fontForGlyph(item.style.fontID, item.text)) {
+				if(batch.font != font) {
+					batch.flush();
+					batch.font = font;
+				}
+				batch.glyphs.push_back({item.text, x, baselineY, item.style.fontSize, ofFloatColor(item.style.color)});
+			}
+		}
+		x += item.advance;
+	}
+}
+
+void ofxSlug::drawPositionedLines(const std::vector<PositionedLine> &lines) const {
+	GlyphBatch batch;
+	for(const auto &line : lines)
+		appendLine(batch, line.items, line.x, line.baselineY);
+	batch.flush();
+}
+
 ofRectangle ofxSlug::renderLines(const std::vector<Line> &lines, float x, float y, float width, ofAlignHorz align, bool debugDraw,
 								 bool baseline) const {
 	if(lines.empty())
@@ -304,13 +337,7 @@ ofRectangle ofxSlug::renderLines(const std::vector<Line> &lines, float x, float 
 		y -= lines.front().maxSize;
 	float top = 0, minX = x, maxX = x;
 	ofPushStyle();
-	const ofxSlugFont *batchFont = nullptr;
-	std::vector<ofxSlugFont::PositionedGlyph> batch;
-	auto flush = [&]() {
-		if(batchFont && !batch.empty())
-			batchFont->drawGlyphs(batch);
-		batch.clear();
-	};
+	GlyphBatch batch;
 	for(const auto &line : lines) {
 		float offset = 0;
 		if(std::isfinite(width)) {
@@ -320,7 +347,7 @@ ofRectangle ofxSlug::renderLines(const std::vector<Line> &lines, float x, float 
 				offset = width - line.width;
 		}
 
-		float pen = x + offset;
+		const float pen = x + offset;
 		if(&line == &lines.front()) {
 			minX = pen;
 			maxX = pen + line.width;
@@ -329,22 +356,11 @@ ofRectangle ofxSlug::renderLines(const std::vector<Line> &lines, float x, float 
 			maxX = std::max(maxX, pen + line.width);
 		}
 
-		for(const auto &item : line.items) {
-			const auto *font = fontForGlyph(item.style.fontID, item.text);
-			if(font && item.text != " " && item.text != "\t") {
-				if(batchFont && batchFont != font)
-					flush();
-				batchFont = font;
-				batch.push_back({item.text, pen, y + top + line.maxSize, item.style.fontSize, ofFloatColor(item.style.color)});
-			}
-
-			pen += item.advance;
-		}
-
+		appendLine(batch, line.items, pen, y + top + line.maxSize);
 		top += line.height;
 	}
 
-	flush();
+	batch.flush();
 	ofRectangle box(minX, y, maxX - minX, top);
 	if(debugDraw || debug) {
 		// These rectangles show layout advances and line boxes, not glyph ink bounds.

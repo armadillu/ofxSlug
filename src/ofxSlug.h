@@ -84,7 +84,15 @@ class ofxSlug {
 	// x is the column origin and y is the first line's baseline.
 	ofRectangle drawLines(const Layout &layout, float x, float y, bool debug = false) const;
 
+	struct PositionedLine {
+		float x = 0, baselineY = 0;
+		std::vector<Item> items;
+	};
+	// Draw already measured lines in order, batching consecutive glyphs that share an atlas.
+	void drawPositionedLines(const std::vector<PositionedLine> &lines) const;
+
   private:
+	struct GlyphBatch;
 	std::unordered_map<std::string, std::unique_ptr<ofxSlugFont>> fonts;
 	std::unordered_map<std::string, Style> styles;
 	std::string defaultStyle;
@@ -101,6 +109,7 @@ class ofxSlug {
 	std::vector<Item> plain(const std::string &text, const Style &style) const;
 	std::vector<Line> layout(const std::vector<Item> &items, float width, int tabWidth) const;
 	ofRectangle inkBounds(const std::vector<Item> &items, float x, float y, int tabWidth) const;
+	void appendLine(GlyphBatch &batch, const std::vector<Item> &items, float x, float baselineY) const;
 	ofRectangle renderLines(const std::vector<Line> &lines, float x, float y, float width, ofAlignHorz align, bool debugDraw,
 							bool baseline) const;
 	ofRectangle render(const std::vector<Item> &items, float x, float y, float width, ofAlignHorz align, bool debugDraw, int tabWidth,

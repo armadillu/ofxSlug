@@ -7,7 +7,7 @@ An openFrameworks addon for rendering font outlines on the GPU with the Slug alg
 ## Requirements and setup
 
 - Desktop OpenGL 3.3 or newer and the OF programmable renderer. Request it before creating the window (`settings.setGLVersion(3, 3)`). OpenGL ES and the legacy renderer are not supported.
-- C++20 and a recent openFrameworks with FreeType. `addon_config.mk` requests C++20 for supported make-based projects. Xcode and other project generators may need the C++ language standard set to C++20 manually.
+- C++20 or newer and a recent openFrameworks with FreeType. Set the C++ language standard in your project.
 - Add `ofxSlug` to the project using the project generator or `addons.make`. Install or symlink this directory into your OF `addons` directory if the generator cannot find external addons.
 
 ## Usage
@@ -32,7 +32,7 @@ ofRectangle bounds = fonts.drawFormattedColumn(
 
 Named style tags may be nested. `<style id="styleName">` also selects a registered style. A `<style>` or named tag accepts `font`, `size`, `color` (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), and `spacing` attributes. Text uses XML syntax: line breaks are `<br/>`, and literal `&` and `<` must be escaped. `<p>` starts/ends a line. `drawColumn` and `drawFormattedColumn` take the column x position and the first line baseline as y, including when the first line has mixed font sizes. Both return the line-box rectangle, whose top may be above the supplied baseline. Single-line `draw` uses a baseline. Alignment may be left, center, or right. Tabs advance to the next tab stop, including at the start of a line; `fonts.tabWidth` sets the spacing in space advances (default 4). By default fonts include U+0020–U+00FF; pass a UTF-8 string containing all needed glyphs as the optional third argument to `addFont` to choose a different set.
 
-This is a compatible subset rather than a drop-in replacement: NanoVG access, blur, explicit GPU batch APIs and full vertical metrics are not implemented. Layout does not provide kerning, shaping, or bidirectional text, and batches consecutive glyphs using the same font. Use a separate font for each weight or italic style. Call `fonts.clear()` while the OpenGL context is active, such as in `exit()`.
+Layout uses unkerned glyph advances in input order and batches consecutive glyphs using the same font. Use a separate font for each weight or italic style. Call `fonts.clear()` while the OpenGL context is active, such as in `exit()`.
 
 The example uses the adjacent `ofxTimeMeasurements` addon for CPU and GPU timing. Press `D` to toggle layout guides and `M` to turn timing collection and its overlay on or off. Press `T` to enter the timing menu, use the arrow keys to select a sample, and Enter to enable or disable its section. In debug mode, the magenta rectangle is the returned paragraph line-box bounds, white boxes are individual line boxes, orange lines are baselines, red blocks show word advances, cyan blocks show spaces, and vertical guides mark the requested column width. These are layout measurements, not tight glyph-ink bounds. Pass `true` as the final `debug` argument to `drawColumn` or `drawFormattedColumn` to display the guides in your own app. The ofxSlug addon itself does not depend on ofxTimeMeasurements.
 
@@ -86,6 +86,10 @@ fonts.drawLines(layout, 40, 40);
 `parseText(text, style)` provides the same first stage for plain text. Parsed items contain UTF-8 codepoints and their styles. `layoutLines` remeasures and splits the text of its input items, so you can edit their text or styles before layout. Its final argument limits lines; zero means unlimited. The returned layout stores the column width, alignment, line metrics, item advances and `truncated` status. Word indices are zero-based, assigned in text order, and whitespace uses `noWord`; punctuation stays part of the word. They identify words in the decoded text, not byte offsets in the original XML.
 
 You may inspect or modify the returned items, line metrics, width and alignment before drawing. Changing colors needs no relayout. If you change text, font, size or spacing, edit the parsed items and call `layoutLines` again; changing advances or line contents directly also requires updating the corresponding line metrics. Reuse a layout until text, metrics, loaded fonts, line-height settings or column width change. Drawing still builds and uploads glyph batches each time.
+
+Use `fonts.drawPositionedLines(lines)` to batch measured lines at independent positions. Each `ofxSlug::PositionedLine` contains an x coordinate, a baseline y coordinate, and measured items. Use `layoutLines` to resolve tab stops and wrapping before drawing. The renderer preserves drawing order and submits consecutive glyphs that share an atlas together.
+
+[`example-batch`](example-batch/) measures five lines in `setup()`, then animates one line's x position and draws the whole batch in `draw()`. The lines use different colors and sizes from the same font atlas. Generate the example with the openFrameworks Project Generator using `ofxSlug`. The Source Code Pro font and its license are bundled in `bin/data`.
 
 ## Text bounds
 
