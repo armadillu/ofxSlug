@@ -95,10 +95,6 @@ Use `fonts.drawPositionedLines(lines)` to batch measured lines at independent po
 
 `fonts.getTextBounds(text, style, x, baselineY)` returns tight outline bounds in local coordinates for `draw()`, excluding antialiasing. Column methods return line-box bounds instead.
 
-## Migration
-
-The former `ofxSlug::Fonts` is now `ofxSlug`; replace `ofxSlug::Fonts fonts;` with `ofxSlug fonts;`. The old single-font `load`, `drawString`, `getStringBoundingBox`, `stringWidth`, and `drawParagraph` interface has been removed. Register fonts with `addFont` and use a `Style` with `draw` or `getTextBounds`. For formatted paragraphs, register styles and use `drawFormattedColumn`; its XML markup differs from the old HTML-like paragraph syntax.
-
 Slughorn revision: `1e09656e5fe2da7a24c164fe8697187ebf28f673`. Its FreeType implementation is enabled in `slughorn.cpp`. The addon logs through the `ofxSlug` channel; set it to `OF_LOG_WARNING` to suppress routine notices.
 
 ## Document example
