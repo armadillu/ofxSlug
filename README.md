@@ -89,7 +89,7 @@ You may inspect or modify the returned items, line metrics, width and alignment 
 
 Use `fonts.drawPositionedLines(lines)` to batch measured lines at independent positions. Each `ofxSlug::PositionedLine` contains an x coordinate, a baseline y coordinate, and measured items. Use `layoutLines` to resolve tab stops and wrapping before drawing. The renderer preserves drawing order and submits consecutive glyphs that share an atlas together.
 
-[`example-batch`](example-batch/) measures five lines in `setup()`, then animates one line's x position and draws the whole batch in `draw()`. The lines use different colors and sizes from the same font atlas. Generate the example with the openFrameworks Project Generator using `ofxSlug`. The Source Code Pro font and its license are bundled in `bin/data`.
+[`example-batch`](example-batch/) measures five lines in `setup()`, then animates one line's x position and draws the whole batch in `draw()`. The lines use different colors and sizes from the same font atlas. The `ofxTimeMeasurements` overlay reports CPU time for `drawPositionedLines()` and GPU time when the OpenGL context supports timer queries.
 
 ## Text bounds
 

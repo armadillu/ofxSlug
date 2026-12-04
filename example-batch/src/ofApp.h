@@ -5,9 +5,9 @@
 
 class ofApp : public ofBaseApp {
 public:
-	void setup() override;
-	void draw() override;
-	void exit() override;
+	void setup();
+	void draw();
+	void exit();
 
 private:
 	ofxSlug fonts;
